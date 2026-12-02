@@ -69,11 +69,21 @@ async function run({ check, revision, out, command }) {
   return exits[verdict];
 }
 
+const argv = process.argv.slice(2);
 try {
-  const argv = process.argv.slice(2);
-  if (argv.length === 1 && argv[0] === '--help') console.log(usage);
-  else process.exitCode = await run(parse(argv));
+  const [command, arg, ...rest] = argv;
+  if (!command) throw new Error('Usage: snack help');
+  if (command === 'run' && !(['--help', '-h'].includes(arg) && rest.length === 0)) {
+    process.exitCode = await run(parse(argv));
+  } else {
+    const { browserCommand, help } = await import('./browser-cli.mjs');
+    if (command === 'help' && rest.length === 0) console.log(help(arg, usage));
+    else if (['--help', '-h'].includes(command) && argv.length === 1) console.log(help(undefined, usage));
+    else if (['--help', '-h'].includes(arg) && rest.length === 0) console.log(help(command, usage));
+    else process.exitCode = await browserCommand(argv);
+  }
 } catch (error) {
-  console.error(`snack: ${error.message}`);
+  if (!argv.length || argv[0] === 'run') console.error(`snack: ${error.message}`);
+  else console.error(JSON.stringify({ ok: false, error: error.message, next: 'Run snack help or snack doctor.' }));
   process.exitCode = exits.unverified;
 }

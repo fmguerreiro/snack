@@ -1,14 +1,17 @@
 {
   "name": "@fmguerreiro/snack",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Run a verifier and keep the evidence",
+  "description": "Drive a browser, run repository checks, and keep the evidence",
   "bin": {
     "snack": "snack.mjs"
   },
-  "files": ["snack.mjs"],
+  "files": ["snack.mjs", "browser-cli.mjs", "browser-session.mjs", "browser-evidence.mjs"],
   "engines": {
     "node": ">=22"
+  },
+  "dependencies": {
+    "playwright": "1.64.0"
   },
   "scripts": {
     "test": "node --test"
