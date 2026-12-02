@@ -93,6 +93,10 @@ test('drives the Notes app, keeps session state, and proves persistence on the l
       res.writeHead(probeFails ? 503 : 200).end(revision);
       return;
     }
+    if (req.url === '/no-document') {
+      res.writeHead(204, { 'X-Snack-Revision': 'notes-other' }).end();
+      return;
+    }
     const build = req.url === '/wrong-build' ? 'notes-other' : revision;
     res.writeHead(200, { 'content-type': 'text/html', ...(build ? { 'X-Snack-Revision': build } : {}) });
     const body = build === 'notes-broken'
@@ -106,6 +110,10 @@ test('drives the Notes app, keeps session state, and proves persistence on the l
   await up.ready;
   assert.match((await cli(['up', url], 2)).error, /already|running|reservation|occupied/i);
   assert.equal((await cli(['doctor'], 0)).loadedRevision, 'notes-1');
+  await cli(['goto', '/no-document'], 2);
+  await cli(['eval', "history.pushState(null, '', '/client-route')"], 0);
+  assert.equal((await cli(['doctor'], 0)).loadedRevision, 'notes-1');
+  await cli(['goto', '/'], 0);
   assert.match((await cli(['snapshot', 'main'], 0)).aria, /No note yet/);
   await cli(['fill', '#note', 'first note'], 0);
   assert.equal((await cli(['eval', 'document.querySelector("#note").value'], 0)).result, 'first note');
@@ -157,6 +165,7 @@ test('drives the Notes app, keeps session state, and proves persistence on the l
     await page.goto(start);
   }`);
   await record(await cli(['prove', 'mixed.mjs', '--revision', 'notes-1'], 2), 'unverified');
+  assert.equal((await cli(['doctor'], 0)).lastProof.current, false);
   await writeFile(join(work.cwd, 'blank.mjs'), `export async function prove({page, check}) {
     const start = page.url();
     await page.goto('about:blank');

@@ -14,7 +14,7 @@ const reservation = dir => join(dir, 'browser-session');
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const message = error => error instanceof Error ? error.message : String(error);
 
-export function isMainNavigation(page, request) {
+function isMainNavigation(page, request) {
   if (!request.isNavigationRequest() || request.resourceType() !== 'document') return false;
   try {
     return request.frame() === page.mainFrame();
@@ -25,22 +25,38 @@ export function isMainNavigation(page, request) {
 
 export function watch(page, events) {
   let revision = null;
+  let pending;
+  const document = { read: () => revision, onCommit: undefined };
   function add(event) {
     events.push(event);
     if (events.length > 500) events.splice(0, events.length - 500);
   }
-  page.on('framenavigated', frame => {
-    if (frame === page.mainFrame() && !/^https?:/.test(frame.url())) revision = null;
-  });
   page.on('response', response => {
-    if (isMainNavigation(page, response.request())) revision = response.headers()['x-snack-revision'] ?? null;
-    add({ type: 'response', url: response.url(), status: response.status() });
+    const status = response.status();
+    const request = response.request();
+    if (isMainNavigation(page, request) && status !== 204 && status !== 205 &&
+        !(status >= 300 && status < 400 && status !== 304)) {
+      pending = { request, revision: response.headers()['x-snack-revision'] ?? null };
+    }
+    add({ type: 'response', url: response.url(), status });
   });
-  page.on('requestfailed', request => add({ type: 'requestfailed', url: request.url(), error: request.failure()?.errorText }));
+  page.on('framenavigated', frame => {
+    if (frame !== page.mainFrame()) return;
+    const url = frame.url();
+    const networkDocument = /^https?:/.test(url);
+    if (networkDocument && pending?.request.url() !== url.replace(/#.*$/, '')) return;
+    revision = networkDocument ? pending.revision : null;
+    pending = undefined;
+    document.onCommit?.(url, revision);
+  });
+  page.on('requestfailed', request => {
+    if (pending?.request === request) pending = undefined;
+    add({ type: 'requestfailed', url: request.url(), error: request.failure()?.errorText });
+  });
   page.on('console', entry => add({ type: 'console', level: entry.type(), text: entry.text() }));
   page.on('pageerror', error => add({ type: 'pageerror', message: error.message }));
   page.on('load', () => add({ type: 'load', url: page.url() }));
-  return () => revision;
+  return document;
 }
 
 async function requireFreePort(url, signal) {
@@ -230,7 +246,7 @@ export async function serve({ dir, url, revisionUrl, headless, command }, handle
     signal.throwIfAborted();
     const page = await context.newPage();
     const events = [];
-    const revisionOf = watch(page, events);
+    const { read: revisionOf } = watch(page, events);
     await load(page, url, Boolean(closeApp), signal);
     signal.throwIfAborted();
     server.listen(0, host);

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rename, stat, writeFile } from 'node:fs/promi
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { inspect, isDeepStrictEqual } from 'node:util';
-import { isMainNavigation, watch } from './browser-session.mjs';
+import { watch } from './browser-session.mjs';
 
 const verdicts = ['pass', 'fail', 'unverified'];
 const build = value => typeof value === 'string' && value.trim() || null;
@@ -14,6 +14,7 @@ async function atomicJson(path, data, signal) {
   const temporary = `${path}.tmp`;
   await writeFile(temporary, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
   signal.throwIfAborted();
+  // Once submitted, the rename can finish during shutdown.
   await rename(temporary, path);
 }
 
@@ -44,9 +45,9 @@ async function liveBuild(state) {
     if (!response.ok) throw new Error(`Revision URL returned HTTP ${response.status}`);
     return build(await response.text());
   }
-  return withFreshPage(state, [], async (page, revision) => {
+  return withFreshPage(state, [], async (page, document) => {
     await load(page, state.url);
-    return loadedBuild(page, revision);
+    return loadedBuild(page, document.read);
   });
 }
 
@@ -66,10 +67,9 @@ export async function doctor(state) {
       throw error;
     });
     if (!ref) return null;
-    const { mode, revision, revisions, verdict } = await readJson(ref.receipt);
+    const { mode, revision, verdict } = await readJson(ref.receipt);
     if (mode !== 'prove' || !build(revision) || !verdicts.includes(verdict)) throw new Error('Invalid proof receipt');
-    const current = status === 'ready' && revision === liveRevision &&
-      ['before', 'after', 'live'].every(when => revisions?.[when] === revision);
+    const current = status === 'ready' && revision === liveRevision && verdict !== 'unverified';
     return { receipt: ref.receipt, revision, verdict, current };
   });
   return { ok: status === 'ready', status, loadedRevision, liveRevision, lastProof, errors };
@@ -105,29 +105,22 @@ function recordCheck(checks, issues) {
   };
 }
 
-function watchChanges(page, revision, expected) {
+function watchChanges(page, document, expected) {
   let documents = 0;
   let needsMeta = false;
   let missedMeta = false;
   let wrong;
-  page.on('framenavigated', frame => {
-    if (frame !== page.mainFrame() || /^https?:/.test(frame.url())) return;
+  document.onCommit = (url, id) => {
     documents++;
-    wrong = frame.url();
-  });
-  page.on('response', response => {
-    if (!isMainNavigation(page, response.request()) ||
-        (response.status() >= 300 && response.status() < 400 && response.status() !== 304)) return;
-    documents++;
-    const id = revision();
+    if (!/^https?:/.test(url)) wrong = url;
     missedMeta ||= needsMeta;
     needsMeta = id === null;
     if (!needsMeta && build(id) !== expected) wrong = id;
-  });
+  };
   page.on('domcontentloaded', async () => {
     if (!needsMeta) return;
     const count = documents;
-    const id = await loadedBuild(page, revision).catch(() => null);
+    const id = await loadedBuild(page, document.read).catch(() => null);
     if (documents === count && id) {
       needsMeta = false;
       if (id !== expected) wrong = id;
@@ -135,7 +128,7 @@ function watchChanges(page, revision, expected) {
   });
   return async revisions => {
     const count = documents;
-    revisions.after = await loadedBuild(page, revision);
+    revisions.after = await loadedBuild(page, document.read);
     if (documents !== count) throw new Error('Document changed while reading its revision');
     if (wrong !== undefined) throw new Error(`Visited a document with unexpected revision ${JSON.stringify(wrong)}`);
     if (missedMeta) throw new Error('Could not verify an intervening document from its revision header or meta tag');
@@ -162,13 +155,13 @@ async function run(state, { module, revision }, mode) {
     catch (error) { issues.push(`${label}: ${message(error)}`); }
   }
 
-  await attempt('Browser', () => withFreshPage(state, events, async (page, readRevision) => {
+  await attempt('Browser', () => withFreshPage(state, events, async (page, document) => {
     let after;
     await attempt('Verifier', async () => {
       await load(page, state.url);
-      revisions.before = await loadedBuild(page, readRevision);
+      revisions.before = await loadedBuild(page, document.read);
       if (!revisions.before || revisions.before !== revision) throw new Error(`Expected ${JSON.stringify(revision)} before verification, got ${JSON.stringify(revisions.before)}`);
-      after = watchChanges(page, readRevision, revision);
+      after = watchChanges(page, document, revision);
       const verifier = await import(pathToFileURL(module).href);
       if (mode === 'prove') {
         await verifier.prove({ page, check: recordCheck(checks, issues), artifactDir });
@@ -191,7 +184,7 @@ async function run(state, { module, revision }, mode) {
     await attempt('Live build', async () => { revisions.live = await liveBuild(state); });
     await attempt('Loaded build', async () => {
       if (after) await after(revisions);
-      else revisions.after = await loadedBuild(page, readRevision);
+      else revisions.after = await loadedBuild(page, document.read);
     });
   }));
   if (screenshot) {
