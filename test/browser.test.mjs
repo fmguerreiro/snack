@@ -97,8 +97,13 @@ test('drives the Notes app, keeps session state, and proves persistence on the l
       res.writeHead(204, { 'X-Snack-Revision': 'notes-other' }).end();
       return;
     }
-    const build = req.url === '/wrong-build' ? 'notes-other' : revision;
-    res.writeHead(200, { 'content-type': 'text/html', ...(build ? { 'X-Snack-Revision': build } : {}) });
+    if (req.url === '/redirect') {
+      res.writeHead(302, { Location: '/', 'X-Snack-Revision': 'notes-other' }).end();
+      return;
+    }
+    const wrongBuild = req.url === '/wrong-build';
+    const build = wrongBuild ? 'notes-other' : revision;
+    res.writeHead(wrongBuild ? 300 : 200, { 'content-type': 'text/html', ...(build ? { 'X-Snack-Revision': build } : {}) });
     const body = build === 'notes-broken'
       ? notesPage.replace("localStorage.setItem('note', field.value);", '')
       : notesPage;
@@ -113,7 +118,7 @@ test('drives the Notes app, keeps session state, and proves persistence on the l
   await cli(['goto', '/no-document'], 2);
   await cli(['eval', "history.pushState(null, '', '/client-route')"], 0);
   assert.equal((await cli(['doctor'], 0)).loadedRevision, 'notes-1');
-  await cli(['goto', '/'], 0);
+  assert.equal((await cli(['goto', '/redirect'], 0)).revision, 'notes-1');
   assert.match((await cli(['snapshot', 'main'], 0)).aria, /No note yet/);
   await cli(['fill', '#note', 'first note'], 0);
   assert.equal((await cli(['eval', 'document.querySelector("#note").value'], 0)).result, 'first note');

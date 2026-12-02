@@ -34,8 +34,7 @@ export function watch(page, events) {
   page.on('response', response => {
     const status = response.status();
     const request = response.request();
-    if (isMainNavigation(page, request) && status !== 204 && status !== 205 &&
-        !(status >= 300 && status < 400 && status !== 304)) {
+    if (isMainNavigation(page, request) && status !== 204 && status !== 205) {
       pending = { request, revision: response.headers()['x-snack-revision'] ?? null };
     }
     add({ type: 'response', url: response.url(), status });
