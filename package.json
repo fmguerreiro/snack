@@ -1,0 +1,16 @@
+{
+  "name": "@fmguerreiro/snack",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Run a verifier and keep the evidence",
+  "bin": {
+    "snack": "snack.mjs"
+  },
+  "files": ["snack.mjs"],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
