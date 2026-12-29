@@ -1,8 +1,9 @@
 import { mkdir, mkdtemp, readFile, rename, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { inspect, isDeepStrictEqual } from 'node:util';
 import { watch } from './browser-session.mjs';
+import { proveYaml } from './browser-proof.mjs';
 
 const verdicts = ['pass', 'fail', 'unverified'];
 const build = value => typeof value === 'string' && value.trim() || null;
@@ -135,7 +136,7 @@ function watchChanges(page, document, expected) {
   };
 }
 
-async function run(state, { module, revision }, mode) {
+async function run(state, { module, revision, proofPath }, mode) {
   const root = join(state.dir, 'evidence');
   await mkdir(root, { recursive: true, mode: 0o700 });
   const artifactDir = await mkdtemp(join(root, `${mode}-`));
@@ -162,13 +163,19 @@ async function run(state, { module, revision }, mode) {
       revisions.before = await loadedBuild(page, document.read);
       if (!revisions.before || revisions.before !== revision) throw new Error(`Expected ${JSON.stringify(revision)} before verification, got ${JSON.stringify(revisions.before)}`);
       after = watchChanges(page, document, revision);
-      const verifier = await import(pathToFileURL(module).href);
       if (mode === 'prove') {
-        await verifier.prove({ page, check: recordCheck(checks, issues), artifactDir });
+        const check = recordCheck(checks, issues);
+        if (['.yaml', '.yml'].includes(extname(module).toLowerCase())) {
+          await proveYaml({ page, check, path: module });
+        } else {
+          const verifier = await import(pathToFileURL(module).href);
+          await verifier.prove({ page, check, artifactDir });
+        }
         if (!checks.length) throw new Error('No checks recorded');
         const failed = checks.filter(check => !check.pass).length;
         outcome = { verdict: failed ? 'fail' : 'pass', reason: `${checks.length - failed} of ${checks.length} checks passed` };
       } else {
+        const verifier = await import(pathToFileURL(module).href);
         evidence = jsonSnapshot(await verifier.collect({ page, artifactDir }));
         if (!nonempty(evidence)) throw new Error('No evidence collected');
         judgment = jsonSnapshot(await verifier.judge({ evidence: structuredClone(evidence), revision }));
@@ -203,6 +210,7 @@ async function run(state, { module, revision }, mode) {
   const result = { verdict, receipt, reason, artifactDir, screenshot };
   await atomicJson(receipt, {
     ...result, mode, module, revision, revisions, startedAt, finishedAt: new Date().toISOString(), events,
+    ...(proofPath === undefined ? {} : { proofPath }),
     ...(mode === 'prove' ? { checks } : { evidence, judgment }),
   }, state.signal);
   if (mode === 'prove') await atomicJson(join(root, 'latest-proof.json'), { receipt }, state.signal);

@@ -7,14 +7,16 @@
   "bin": {
     "snack": "snack.mjs"
   },
-  "files": ["snack.mjs", "browser-cli.mjs", "browser-session.mjs", "browser-evidence.mjs"],
+  "files": ["*.mjs"],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13.0"
   },
   "dependencies": {
-    "playwright": "1.64.0"
+    "playwright": "1.64.0",
+    "yaml": "^2.8.2"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "package:standalone": "node scripts/package.mjs"
   }
 }

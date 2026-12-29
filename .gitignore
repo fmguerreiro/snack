@@ -1,3 +1,4 @@
 .snack/
 .worktrees/
 node_modules/
+/dist/

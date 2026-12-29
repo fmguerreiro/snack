@@ -1,19 +1,19 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 import { doctor, judge, prove } from './browser-evidence.mjs';
 import { request, serve } from './browser-session.mjs';
 
 const exec = promisify(execFile);
 
-async function stateDir() {
-  if (process.env.SNACK_DIR) return resolve(process.env.SNACK_DIR);
-  const root = await exec('git', ['rev-parse', '--show-toplevel']).then(
-    ({ stdout }) => stdout.trimEnd(), () => process.cwd(),
-  );
-  return join(root, '.snack', 'browser');
+async function stateDir(needsRoot) {
+  const custom = process.env.SNACK_DIR && resolve(process.env.SNACK_DIR);
+  const root = !custom || needsRoot ? await exec('git', ['rev-parse', '--show-toplevel']).then(
+    ({ stdout }) => stdout.trimEnd(), () => null,
+  ) : null;
+  return { dir: custom || join(root || process.cwd(), '.snack', 'browser'), root };
 }
 
 const string = { type: 'string' };
@@ -36,7 +36,7 @@ const specs = {
   network: ['', 0, 0],
   screenshot: ['[path]', 0, 1],
   eval: ['<expression>', 1, 1],
-  prove: ['<module> --revision <build>', 1, 1, { revision: string }],
+  prove: ['<module|yaml> --revision <build>', 1, 1, { revision: string }],
   judge: ['<module> --revision <build>', 1, 1, { revision: string }],
 };
 
@@ -46,10 +46,8 @@ function usage(name) {
   return `snack ${name}${spec[0] ? ` ${spec[0]}` : ''}`;
 }
 
-export function help(name, runUsage) {
-  if (name === 'run') return runUsage;
-  if (name) return `Usage: ${usage(name)}`;
-  return `Usage: snack <command>\n\n${runUsage.replace('Usage: ', '')}\n${Object.keys(specs).map(usage).join('\n')}\nsnack help [command]`;
+export function help(name) {
+  return name ? `Usage: ${usage(name)}` : Object.keys(specs).map(usage).join('\n');
 }
 
 function httpURL(value, base) {
@@ -111,8 +109,8 @@ async function act(state, { name, args: [first, second, third], options }) {
     case 'network': return { entries: events.filter(e => ['response', 'requestfailed', 'load'].includes(e.type)).slice(-40) };
     case 'screenshot': return screenshot(state, first);
     case 'eval': return { result: await page.evaluate(first) ?? null };
-    case 'prove': return prove(state, { module: first, revision: options.revision });
-    case 'judge': return judge(state, { module: first, revision: options.revision });
+    case 'prove': return prove(state, { module: first, revision: options.revision, proofPath: options.proofPath });
+    case 'judge': return judge(state, { module: first, revision: options.revision, proofPath: options.proofPath });
     default: throw new Error(`Unknown browser command: ${name}`);
   }
   return snapshot(state);
@@ -127,7 +125,7 @@ export async function browserCommand([name, ...argv]) {
   if (positionals.length < minimum || positionals.length > maximum || (delimiter >= 0 && !command[0])) {
     throw new Error(`Usage: ${syntax}`);
   }
-  const dir = await stateDir();
+  const { dir, root } = await stateDir(name === 'prove' || name === 'judge');
   if (name === 'up') {
     if (values.headed && values.headless) throw new Error('Choose --headed or --headless, not both.');
     const url = httpURL(positionals[0]);
@@ -139,6 +137,8 @@ export async function browserCommand([name, ...argv]) {
   if (name === 'prove' || name === 'judge') {
     if (!values.revision?.trim()) throw new Error(`Usage: ${syntax}`);
     positionals[0] = resolve(positionals[0]);
+    const path = root && relative(root, positionals[0]);
+    if (path && path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path)) values.proofPath = path;
   }
   const result = await request(dir, { name, args: positionals, options: values }).catch(error => {
     if (name !== 'doctor') throw error;

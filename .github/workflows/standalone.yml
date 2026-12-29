@@ -1,0 +1,70 @@
+name: Standalone archives
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            target: darwin-arm64
+          - runner: macos-15-intel
+            target: darwin-x64
+          - runner: ubuntu-24.04
+            target: linux-x64
+          - runner: ubuntu-24.04-arm
+            target: linux-arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run package:standalone -- "$RUNNER_TEMP/snack archives"
+      - name: Smoke test without Node or npm on PATH
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/snack unpacked"
+          tar -xzf "$RUNNER_TEMP"/snack\ archives/*.tar.gz -C "$RUNNER_TEMP/snack unpacked"
+          PATH=/nonexistent "$RUNNER_TEMP/snack unpacked/snack/snack" --help
+          PATH=/nonexistent "$RUNNER_TEMP/snack unpacked/snack/snack" run --check smoke --revision workflow --out "$RUNNER_TEMP/snack runs" -- /bin/sh -c 'exit 0'
+      - name: Install browser and prove a page
+        shell: bash
+        run: |
+          bundle="$RUNNER_TEMP/snack unpacked/snack"
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/snack browsers"
+          export SNACK_DIR="$RUNNER_TEMP/snack session"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            "$bundle/snack" install-browser --with-deps
+          else
+            "$bundle/snack" install-browser
+          fi
+          printf '%s\n' 'steps:' '  - expectText: {selector: "#status", equals: ready}' > "$RUNNER_TEMP/snack proof.yaml"
+          "$bundle/snack" up http://127.0.0.1:34781 -- "$bundle/runtime/node" -e \
+            'require("http").createServer((req,res) => { res.setHeader("X-Snack-Revision", "workflow"); res.end("<p id=\"status\">ready</p>"); }).listen(34781, "127.0.0.1")' &
+          session=$!
+          trap '"$bundle/snack" down || true; kill "$session" 2>/dev/null || true' EXIT
+          ready=false
+          for ((attempt = 1; attempt <= 60; attempt++)); do
+            if "$bundle/snack" doctor > /dev/null 2>&1; then ready=true; break; fi
+            if ! kill -0 "$session" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          if [[ "$ready" != true ]]; then echo "Browser session did not start" >&2; exit 1; fi
+          PATH=/nonexistent "$bundle/snack" prove "$RUNNER_TEMP/snack proof.yaml" --revision workflow
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snack-${{ matrix.target }}
+          path: ${{ runner.temp }}/snack archives/*.tar.gz
+          if-no-files-found: error
