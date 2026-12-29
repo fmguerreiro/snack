@@ -17,6 +17,10 @@ snack down
 
 Snack opens an isolated browser without your usual cookies or logins. Screenshots go in `.snack/browser/screenshots/` by default. Use `snack snapshot` to inspect the page’s accessibility tree and `snack help` for all commands.
 
+## Why Snack exists
+
+The original [`snack.ts`](https://github.com/workos/beyond-done/blob/51a1e36698f5b53acd5deb4acc237b941c9a06ef/lab/snack.ts) was written by Nick Nisi for [Beyond “Done”](https://github.com/workos/beyond-done), a WorkOS workshop by Nick Nisi and Zack Proser. It let coding agents verify fixes in the workshop’s Midnight Snack Lab app. This standalone version brings the same workflow to your own projects: give an agent a repeatable check and ask for a receipt instead of taking “done” on faith.
+
 ## Install
 
 From the cloned Snack repository with Node.js 22 or later:
@@ -91,5 +95,3 @@ For subjective checks, `snack judge ./copy.mjs --revision "$BUILD_ID"` calls you
 Snack publishes a receipt only after the verifier finishes. Invalid arguments or file errors exit `2` without a completed receipt. Interruptions can leave partial files.
 
 </details>
-
-Snack’s browser commands are based on [WorkOS’s Beyond Done workshop](https://github.com/workos/beyond-done/blob/51a1e36698f5b53acd5deb4acc237b941c9a06ef/lab/snack.ts).
